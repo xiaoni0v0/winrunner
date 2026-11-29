@@ -333,6 +333,209 @@ class TkLayoutTests(unittest.TestCase):
         self.assertEqual(table.tree.heading("exit", "text"), "退出码 ▼")
         self.assertEqual(table.tree.heading("id", "text"), "ID")
 
+    def test_command_status_filters_apply_to_each_scope_and_live_updates(self) -> None:
+        try:
+            root = gui.tk.Tk()
+        except gui.tk.TclError as exc:
+            self.skipTest(f"Tk display unavailable: {exc}")
+        dashboard = gui.Dashboard(root, snapshot=MagicMock(), is_running=lambda: True)
+        self.addCleanup(dashboard.close)
+        if dashboard._after_id is not None:
+            root.after_cancel(dashboard._after_id)
+            dashboard._after_id = None
+        statuses = (
+            "preparing",
+            "running",
+            "cancelling",
+            "succeeded",
+            "failed",
+            "cancelled",
+        )
+        health = gui.Response({"run_id": "current"})
+        projects = gui.Response({"projects": [{"name": "Demo"}]})
+
+        def show(records: list[gui.JsonObject]) -> None:
+            commands = gui.Response({"commands": list(reversed(records))})
+            selected = gui.ViewData(
+                dashboard._view,
+                commands=commands if dashboard._view.project else None,
+            )
+            dashboard._show(gui.Snapshot(health, projects, commands, selected=selected))
+            root.update()
+
+        def click_status(table, event_time) -> None:
+            tree = table.tree
+            x = tree.column("id", "width") + tree.column("mode", "width") + 10
+            self.assertEqual(tree.identify_region(x, 5), "heading")
+            tree.event_generate("<ButtonPress-1>", x=x, y=5, time=event_time)
+            tree.event_generate("<ButtonRelease-1>", x=x, y=5, time=event_time + 1)
+            root.update()
+
+        with patch.object(dashboard, "_schedule"):
+            dashboard.tabs.select(dashboard.commands)
+            root.update()
+            for index, (table, project) in enumerate(
+                ((dashboard.commands, None), (dashboard.project_commands, "Demo"))
+            ):
+                with self.subTest(project=project):
+                    records: list[gui.JsonObject] = [
+                        {"id": str(i), "status": status}
+                        for i, status in enumerate(statuses)
+                    ]
+                    if project:
+                        dashboard.tabs.select(0)
+                        dashboard.projects.tree.selection_set(project)
+                        root.update()
+                    tree, checks = table.tree, table.status_checks
+                    self.assertEqual(tuple(checks), statuses)
+                    self.assertTrue(
+                        all(check.instate(["selected"]) for check in checks.values())
+                    )
+                    show(records)
+                    self.assertEqual(
+                        tree.get_children(), ("5", "4", "3", "2", "1", "0")
+                    )
+                    tree.selection_set("1")
+                    root.update()
+                    for status in statuses:
+                        if status not in ("running", "succeeded"):
+                            checks[status].invoke()
+                    click_status(table, 1000 + 1000 * index)
+                    self.assertEqual(tree.get_children(), ("1", "3"))
+                    self.assertEqual(tree.heading("status", "text"), "状态 ▲")
+                    self.assertEqual(dashboard._view.target, gui.Target(project, "1"))
+
+                    records[0]["status"] = "running"
+                    show(records)
+                    self.assertEqual(tree.get_children(), ("1", "0", "3"))
+                    records[1]["status"] = "succeeded"
+                    show(records)
+                    self.assertEqual(tree.get_children(), ("0", "3", "1"))
+                    self.assertEqual(tree.selection(), ("1",))
+                    self.assertEqual(dashboard._view.target, gui.Target(project, "1"))
+
+                    checks["succeeded"].invoke()
+                    root.update()
+                    self.assertEqual(tree.get_children(), ("0",))
+                    self.assertEqual(tree.selection(), ())
+                    self.assertIsNone(dashboard._view.target)
+                    self.assertFalse(dashboard.detail.winfo_ismapped())
+                    checks["running"].invoke()
+                    self.assertEqual(tree.get_children(), ())
+                    self.assertEqual(
+                        table.empty_message._text, "没有符合筛选条件的命令"
+                    )
+                    if project:
+                        self.assertEqual(dashboard.commands.tree.get_children(), ())
+
+                    checks["succeeded"].invoke()
+                    self.assertEqual(tree.get_children(), ("3", "1"))
+                    self.assertEqual(tree.selection(), ())
+                    if not project:
+                        checks["succeeded"].invoke()
+
+    def test_command_status_filter_can_reveal_cached_rows_until_reset(self) -> None:
+        try:
+            root = gui.tk.Tk()
+        except gui.tk.TclError as exc:
+            self.skipTest(f"Tk display unavailable: {exc}")
+        self.addCleanup(root.destroy)
+        table = gui.StatusTable(root, "命令", gui.COMMAND_COLUMNS)
+        table.pack(fill="both", expand=True)
+        commands = gui.Response({"commands": [{"id": "0", "status": "succeeded"}]})
+        table.show_rows(*gui._rows(commands, "commands"))
+        check = table.status_checks["succeeded"]
+        check.invoke()
+        self.assertEqual(table.tree.get_children(), ())
+        table.show_rows([], "暂不可用")
+        check.invoke()
+        self.assertEqual(table.tree.get_children(), ("0",))
+        table.show_rows([], "暂不可用", reset=True)
+        self.assertEqual(table.tree.get_children(), ())
+
+    def test_latest_log_jumps_once_and_does_not_follow_other_targets(self) -> None:
+        try:
+            root = gui.tk.Tk()
+        except gui.tk.TclError as exc:
+            self.skipTest(f"Tk display unavailable: {exc}")
+        d = gui.Dashboard(root, snapshot=MagicMock(), is_running=lambda: True)
+        self.addCleanup(d.close)
+        if d._after_id is not None:
+            root.after_cancel(d._after_id)
+            d._after_id = None
+        health = gui.Response({"run_id": "run"})
+        commands = gui.Response({"commands": [{"id": "0"}, {"id": "1"}]})
+
+        def show(view: gui.View, length: int) -> None:
+            data: gui.JsonObject = {"status": "running", "stdout_bytes": length}
+            start = max(0, view.stdout - gui.LOG_OVERLAP)
+            end = min(length, start + gui.LOG_READ)
+            raw = (b"line\n" * length)[start:end]
+            data["stdout"] = {"data_base64": base64.b64encode(raw).decode()}
+            selected = gui.ViewData(view, detail=gui.Response(data))
+            d._show(gui.Snapshot(health, commands=commands, selected=selected))
+            root.update()
+
+        with patch.object(d, "_schedule"):
+            d.tabs.select(d.commands)
+            show(d._view, 0)
+            d.commands.tree.selection_set("0")
+            root.update()
+            output = d.detail.outputs["stdout"]
+            d.detail.tabs.select(output.master)
+            button = d.detail.latest_buttons["stdout"]
+            show(d._view, 4000)
+            self.assertTrue(d.detail.latest_buttons["stderr"].instate(["disabled"]))
+            output.text.yview_moveto(0)
+            current = d._view
+            button.invoke()
+            self.assertIs(d._view, current)
+            self.assertEqual(output.text.yview()[1], 1.0)
+            show(current, 8000)
+            self.assertLess(output.text.yview()[1], 1.0)
+            total = gui.LOG_PAGE * 2 + 4000
+            show(current, total)
+            button.invoke()
+            jump = d._view
+            self.assertEqual(jump.offsets(), {"stdout": gui.LOG_PAGE * 2, "stderr": 0})
+            self.assertTrue(current.superseded.is_set())
+            show(current, total)
+            self.assertIs(d._view, jump)
+            show(jump, total)
+            self.assertEqual(output.text.yview()[1], 1.0)
+            self.assertIsNone(d._scroll_to_latest)
+            d.detail.buttons["stdout"][0].invoke()
+            show(d._view, total)
+            button.invoke()
+            stale = d._view
+            d.commands.tree.selection_set("1")
+            root.update()
+            self.assertIsNone(d._scroll_to_latest)
+            show(stale, total)
+            show(d._view, 8000)
+            self.assertEqual(d._view.target, gui.Target(None, "1"))
+            self.assertLess(output.text.yview()[1], 1.0)
+
+    def test_icon_button_shows_tooltip_after_mouse_hover(self) -> None:
+        try:
+            root = gui.tk.Tk()
+        except gui.tk.TclError as exc:
+            self.skipTest(f"Tk display unavailable: {exc}")
+        self.addCleanup(root.destroy)
+        button = gui._icon_button(root, "■", "保留记录和日志", lambda: None)
+        button.pack()
+        root.update()
+        button.event_generate("<Enter>")
+        finished = gui.tk.BooleanVar(root)
+        root.after(600, finished.set, True)
+        root.wait_variable(finished)
+        (tip,) = button.winfo_children()
+        (label,) = tip.winfo_children()
+        self.assertEqual(label.cget("text"), "保留记录和日志")
+        self.assertTrue(tip.winfo_ismapped())
+        button.event_generate("<Leave>")
+        self.assertFalse(button.winfo_children())
+
     def test_task_details_show_both_local_times(self) -> None:
         try:
             root = gui.tk.Tk()
@@ -459,6 +662,19 @@ class TkLayoutTests(unittest.TestCase):
                                     dashboard.detail.outputs["stdout"].master
                                 )
                                 root.update()
+                                table = dashboard.project_commands
+                                right = (
+                                    table.header.winfo_rootx()
+                                    + table.header.winfo_width()
+                                )
+                                for check in table.status_checks.values():
+                                    self.assertTrue(check.winfo_ismapped())
+                                    self.assertEqual(
+                                        check.winfo_width(), check.winfo_reqwidth()
+                                    )
+                                    self.assertLessEqual(
+                                        check.winfo_rootx() + check.winfo_width(), right
+                                    )
                                 bottom = min(
                                     tree.winfo_rooty() + tree.winfo_height(),
                                     dashboard.project_commands.winfo_rooty()

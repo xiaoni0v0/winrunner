@@ -121,6 +121,9 @@ class DesktopRunner:
             )
         )
 
+    def cancel_command(self, project: str | None, command: str) -> None:
+        self.runner.cancel_command(command, name=project)
+
     def delete_command(self, project: str | None, command: str) -> None:
         # Command IDs are never reused within a project name in this Runner run.
         self.runner.delete_command(command, name=project)

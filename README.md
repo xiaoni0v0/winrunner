@@ -18,7 +18,7 @@
 python main.py
 ```
 
-默认打开本机控制台；不需要桌面时用 `python main.py --nogui`。
+默认打开本机控制台，可按状态筛选命令、取消命令并保留日志，也可直接查看日志末尾。不需要桌面时用 `python main.py --nogui`。
 
 - [部署、本机控制台和回归测试](<docs/README.md>)
 - [HTTP API 和任务生命周期](<docs/API.md>)

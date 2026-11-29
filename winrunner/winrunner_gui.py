@@ -55,7 +55,7 @@ RED = "#ffabb4"
 FONT = "Microsoft YaHei UI"
 MONO = "Consolas"
 DASH = "—"
-MIN_WIDTH, MIN_HEIGHT = 870, 700
+MIN_WIDTH, MIN_HEIGHT = 870, 732
 LOG = logging.getLogger("winrunner")
 STATUS_COLORS = {"active": BLUE, "success": GREEN, "warning": AMBER, "error": RED}
 METRIC_COLORS = (TEAL, BLUE, "#c0a9fa", AMBER)
@@ -109,8 +109,9 @@ PHASE_ORDER = {"validate": 0, "launch": 1, "run": 2}
 class Row:
     key: str
     values: tuple[str, ...]
-    status: str
+    tag: str
     sort_values: dict[str, int | float] | None = None
+    status: str = ""
 
 
 @dataclass(frozen=True)
@@ -338,7 +339,7 @@ def _rows(response: Response | None, collection: str) -> tuple[list[Row], str]:
             "started_at": _sort_number(start),
             "finished_at": _sort_number(finish),
         }
-        rows.append(Row(key, values, tag, sort_values))
+        rows.append(Row(key, values, tag, sort_values, status))
     if collection == "projects":
         rows.sort(key=lambda row: row.key.casefold())
     return rows, ""
@@ -466,6 +467,10 @@ class StatusTable(tk.Frame):
         self, parent: tk.Misc, title: str, columns: tuple[Column, ...]
     ) -> None:
         super().__init__(parent, bg=PANEL, padx=10, pady=6)
+        self._command_table = columns == COMMAND_COLUMNS
+        self._rows: list[Row] = []
+        self._error = ""
+        self._rendered: list[Row] = []
         header = self.header = tk.Frame(self, bg=PANEL)
         header.pack(fill="x", pady=(0, 4))
         header.columnconfigure(1, weight=1)
@@ -473,6 +478,22 @@ class StatusTable(tk.Frame):
         self.summary = FitLabel(header, "等待刷新…", fg=MUTED, size=8)
         self.summary.configure(anchor="e")
         self.summary.grid(row=0, column=1, padx=(6, 0), sticky="ew")
+        self.status_checks: dict[str, ttk.Checkbutton] = {}
+        self._status_filters: dict[str, tk.BooleanVar] = {}
+        if self._command_table:
+            filters = tk.Frame(header, bg=PANEL)
+            filters.grid(row=1, column=0, columnspan=3, sticky="w")
+            _label(filters, "状态：", fg=MUTED, size=9).pack(side="left")
+            for status in STATUS_ORDER:
+                enabled = self._status_filters[status] = tk.BooleanVar(self, value=True)
+                check = ttk.Checkbutton(
+                    filters,
+                    text=STATUSES[status][0],
+                    variable=enabled,
+                    command=self._show_filtered_rows,
+                )
+                check.pack(side="left", padx=(0, 3))
+                self.status_checks[status] = check
         body = tk.Frame(self, bg=PANEL)
         body.pack(fill="both", expand=True)
         body.columnconfigure(0, weight=1)
@@ -488,7 +509,6 @@ class StatusTable(tk.Frame):
         scroll = ttk.Scrollbar(body, orient="vertical", command=self.tree.yview)
         scroll.grid(row=0, column=1, sticky="ns")
         self.tree.configure(yscrollcommand=scroll.set)
-        self._command_table = columns == COMMAND_COLUMNS
         self._sort_column = "id"
         self._descending = True
         self._headings = {key: label for key, label, _, _ in columns}
@@ -529,7 +549,6 @@ class StatusTable(tk.Frame):
         self.empty_message = FitLabel(self.tree, "等待刷新…", fg=MUTED)
         self.empty_message.configure(anchor="center")
         self._place_empty()
-        self._rendered: list[Row] = []
 
     def _scroll_x(self, first: float, last: float) -> None:
         self.horizontal.set(first, last)
@@ -562,17 +581,41 @@ class StatusTable(tk.Frame):
     def show_rows(
         self, rows: list[Row], error: str = "", *, reset: bool = False
     ) -> None:
-        if error and not reset and self._rendered:
-            self.summary.set_text(f"暂不可用 · 保留上次 {len(self._rendered)} 条")
-            self.summary.configure(fg=AMBER)
-            return
+        if not error or reset or not self._rows:
+            self._rows = rows
+        self._error = error
+        self._show_filtered_rows(reset=reset)
+
+    def can_cancel(self, key: str | None) -> bool:
+        return not self._error and any(
+            row.key == key and row.status in ("preparing", "running")
+            for row in self._rendered
+        )
+
+    def _show_filtered_rows(self, *, reset: bool = False) -> None:
+        rows = self._rows
+        if self._command_table:
+            enabled = {
+                status for status, var in self._status_filters.items() if var.get()
+            }
+            if len(enabled) != len(self._status_filters):
+                rows = [row for row in rows if row.status in enabled]
         self._render_rows(rows, reset=reset)
-        self.summary.set_text("不可用" if error else f"{len(rows)} 条记录")
-        self.summary.configure(fg=AMBER if error else MUTED)
+        if self._error:
+            summary = f"暂不可用 · 保留上次 {len(rows)} 条" if self._rows else "不可用"
+        elif len(rows) != len(self._rows):
+            summary = f"显示 {len(rows)} / {len(self._rows)} 条记录"
+        else:
+            summary = f"{len(rows)} 条记录"
+        self.summary.set_text(summary)
+        self.summary.configure(fg=AMBER if self._error else MUTED)
         if rows:
             self.empty_message.place_forget()
         else:
-            self.empty_message.set_text(error or "暂无记录")
+            message = (
+                "没有符合筛选条件的命令" if self._rows else self._error or "暂无记录"
+            )
+            self.empty_message.set_text(message)
             self._place_empty()
 
     def _render_rows(self, rows: list[Row], *, reset: bool) -> None:
@@ -585,7 +628,7 @@ class StatusTable(tk.Frame):
             if reset or key not in ids:
                 self.tree.delete(key)
         for index, row in enumerate(rows):
-            tags = (row.status, "stripe") if index % 2 else (row.status,)
+            tags = (row.tag, "stripe") if index % 2 else (row.tag,)
             if self.tree.exists(row.key):
                 self.tree.item(row.key, values=row.values, tags=tags)
                 if self.tree.index(row.key) != index:
@@ -721,6 +764,51 @@ class ReadOnlyText(tk.Frame):
         self.text.configure(state="disabled")
 
 
+def _icon_button(
+    parent: tk.Misc, icon: str, help_text: str, command: Callable[[], None]
+) -> ttk.Button:
+    button = ttk.Button(parent, text=icon, width=3, command=command)
+    timer: str | None = None
+    tip: tk.Toplevel | None = None
+
+    def show() -> None:
+        nonlocal timer, tip
+        timer = None
+        tip = tk.Toplevel(button)
+        tip.withdraw()
+        tip.overrideredirect(True)
+        label = _label(tip, help_text, bg=RAISED, size=9, wraplength=300)
+        label.configure(justify="left", padx=8, pady=6)
+        label.pack()
+        tip.update_idletasks()
+        x = min(button.winfo_rootx(), button.winfo_screenwidth() - tip.winfo_reqwidth())
+        y = button.winfo_rooty() + button.winfo_height() + 4
+        if y + tip.winfo_reqheight() > button.winfo_screenheight():
+            y = button.winfo_rooty() - tip.winfo_reqheight() - 4
+        tip.geometry(f"{x:+d}{y:+d}")
+        tip.deiconify()
+        tip.lift()
+
+    def hide(_event: tk.Event) -> None:
+        nonlocal timer, tip
+        if timer is not None:
+            button.after_cancel(timer)
+            timer = None
+        if tip is not None:
+            tip.destroy()
+            tip = None
+
+    def enter(event: tk.Event) -> None:
+        nonlocal timer
+        hide(event)
+        timer = button.after(500, show)
+
+    button.bind("<Enter>", enter, add="+")
+    for event in ("<Leave>", "<ButtonPress>", "<Unmap>", "<Destroy>"):
+        button.bind(event, hide, add="+")
+    return button
+
+
 class TaskDetail(tk.Frame):
     def __init__(
         self,
@@ -728,6 +816,7 @@ class TaskDetail(tk.Frame):
         close: Callable[[], None],
         page: Callable[[str, int], None],
         save: Callable[[str], None] | None = None,
+        latest: Callable[[str], None] | None = None,
     ):
         super().__init__(parent, bg=PANEL, padx=14, pady=6)
         self.columnconfigure(0, weight=1)
@@ -750,6 +839,8 @@ class TaskDetail(tk.Frame):
         self.ranges: dict[str, FitLabel] = {}
         self.buttons: dict[str, tuple[ttk.Button, ttk.Button]] = {}
         self.save_buttons: dict[str, ttk.Button] = {}
+        self.latest_buttons: dict[str, ttk.Button] = {}
+        self.totals: dict[str, int] = {}
         for stream in STREAMS:
             tab = tk.Frame(self.tabs, bg=PANEL, padx=6, pady=5)
             self.tabs.add(tab, text=stream)
@@ -763,11 +854,21 @@ class TaskDetail(tk.Frame):
             prev.grid(row=0, column=1, padx=(0, 4))
             nxt.grid(row=0, column=2)
             self.buttons[stream] = (prev, nxt)
+            if latest is not None:
+                jump = _icon_button(
+                    nav,
+                    "⤓",
+                    f"跳到 {stream} 的最新日志末尾。只跳转一次，不会持续跟随新输出。",
+                    partial(latest, stream),
+                )
+                jump.grid(row=0, column=3, padx=(4, 0))
+                jump.state(["disabled"])
+                self.latest_buttons[stream] = jump
             if save is not None:
                 button = ttk.Button(
                     nav, text="保存原始日志…", command=partial(save, stream)
                 )
-                button.grid(row=0, column=3, padx=(4, 0))
+                button.grid(row=0, column=4, padx=(4, 0))
                 self.save_buttons[stream] = button
             self.outputs[stream] = ReadOnlyText(tab)
             self.outputs[stream].pack(fill="both", expand=True)
@@ -823,7 +924,12 @@ class TaskDetail(tk.Frame):
         self.diagnostics.show("\n\n".join(diag) or ("暂无诊断" if data else ""))
         for stream, start in view.offsets().items():
             total = data.get(f"{stream}_bytes")
-            total = total if type(total) is int else 0
+            total = max(0, total) if type(total) is int else 0
+            self.totals[stream] = total
+            if stream in self.latest_buttons:
+                self.latest_buttons[stream].state(
+                    ["!disabled" if total else "disabled"]
+                )
             end = max(start, min(total, start + LOG_PAGE))
             self.outputs[stream].show(_decode_log(data, stream, start))
             self.tabs.tab(
@@ -907,6 +1013,14 @@ def _apply_theme(root: tk.Tk) -> None:
         lightcolor=[("active", HOVER)],
         darkcolor=[("active", HOVER)],
     )
+    style.configure(
+        "TCheckbutton",
+        background=PANEL,
+        foreground=INK,
+        font=(FONT, 9),
+        focuscolor=TEAL,
+    )
+    style.map("TCheckbutton", background=[("active", HOVER)])
     for direction in ("Vertical", "Horizontal"):
         name = f"{direction}.TScrollbar"
         style.configure(
@@ -998,6 +1112,7 @@ class Dashboard:
         self._view = View()
         self._action_id: str | None = None
         self._detail_revision: int | None = None
+        self._scroll_to_latest: tuple[int, str] | None = None
         self._snapshot = Snapshot(Response())
 
         stop, results = self._stop, self._results
@@ -1146,6 +1261,15 @@ class Dashboard:
                     (f"{scope}_submit", "提交命令", self._start_command),
                     (f"{scope}_delete", "删除命令", self._delete_command),
                 )
+                cancel = _icon_button(
+                    command_tools,
+                    "■",
+                    "取消选中的命令：停止准备中或运行中的命令，保留记录和日志。"
+                    "不会撤销命令已做出的改动。",
+                    self._cancel_command,
+                )
+                cancel.pack(side="left")
+                self.controls[f"{scope}_cancel"] = cancel
         self.project_commands.tree.bind("<<TreeviewSelect>>", self._select_command)
         self.commands.tree.bind("<<TreeviewSelect>>", self._select_command)
         self.tabs.bind("<<NotebookTabChanged>>", self._switch_tab)
@@ -1154,6 +1278,7 @@ class Dashboard:
             self._collapse,
             self._page,
             self._save_log if desktop is not None else None,
+            latest=self._latest_log,
         )
         self.detail.grid(row=1, column=0, sticky="nsew", pady=(7, 0))
         self.detail.grid_remove()
@@ -1220,7 +1345,14 @@ class Dashboard:
             "project_delete": project is not None
             and project_id is not None
             and ("delete_command", name, project_id) not in self._operations,
+            "project_cancel": project is not None
+            and self.project_commands.can_cancel(project_id)
+            and ("cancel_command", name, project_id) not in self._operations
+            and ("delete_command", name, project_id) not in self._operations,
             "global_submit": True,
+            "global_cancel": self.commands.can_cancel(global_id)
+            and ("cancel_command", "", global_id) not in self._operations
+            and ("delete_command", "", global_id) not in self._operations,
             "global_delete": global_id is not None
             and ("delete_command", "", global_id) not in self._operations,
         }
@@ -1475,6 +1607,39 @@ class Dashboard:
             partial(self._submitted, project=name, action=False, origin=origin),
         )
 
+    def _cancel_command(self) -> None:
+        desktop = self.desktop
+        global_tab = self._global()
+        project = self._project_selection()
+        table = self.commands if global_tab else self.project_commands
+        command = self._selected(table)
+        if (
+            desktop is None
+            or command is None
+            or not table.can_cancel(command)
+            or (not global_tab and project is None)
+        ):
+            return
+        name = project.name if project else None
+        key = ("cancel_command", name or "", command)
+        if key in self._operations or ("delete_command", *key[1:]) in self._operations:
+            return
+        if messagebox.askyesno(
+            "取消命令",
+            f"停止 {name or '全局'}的命令 #{command}？\n\n"
+            "命令记录和日志会保留，不会撤销命令已做出的改动。",
+            icon="warning",
+            default="no",
+            parent=self.root,
+        ):
+            self._operate(
+                key,
+                partial(desktop.cancel_command, name, command),
+                lambda result: self._complete(
+                    result, f"{name or '全局'} / 命令 #{command} 已停止"
+                ),
+            )
+
     def _delete_command(self) -> None:
         desktop = self.desktop
         global_tab = self._global()
@@ -1648,6 +1813,7 @@ class Dashboard:
         if (old.project, old.target) == (project, target):
             return
         old.superseded.set()
+        self._scroll_to_latest = None
         self._view = View(project, target, revision=old.revision + 1)
         if project != old.project:
             record = (
@@ -1669,8 +1835,26 @@ class Dashboard:
         view = self._view
         if view.target is None or self._detail_revision != view.revision:
             return
+        self._log_page(stream, max(0, view.offsets()[stream] + direction * LOG_PAGE))
+
+    def _latest_log(self, stream: str) -> None:
+        view = self._view
+        if view.target is None or self._detail_revision != view.revision:
+            return
+        total = self.detail.totals.get(stream, 0)
+        if not total:
+            return
+        start = ((total - 1) // LOG_PAGE) * LOG_PAGE
+        if view.offsets()[stream] == start:
+            self.detail.outputs[stream].text.see("end")
+        else:
+            self._log_page(stream, start, latest=True)
+
+    def _log_page(self, stream: str, start: int, *, latest: bool = False) -> None:
+        view = self._view
         offsets = view.offsets()
-        offsets[stream] = max(0, offsets[stream] + direction * LOG_PAGE)
+        offsets[stream] = start
+        self._scroll_to_latest = (view.revision + 1, stream) if latest else None
         view.superseded.set()
         self._view = View(
             view.project,
@@ -1865,6 +2049,7 @@ class Dashboard:
                     view.stdout or view.stderr
                 ):
                     # The Action slot was replaced; never use old byte offsets.
+                    self._scroll_to_latest = None
                     self._view = View(
                         view.project, view.target, revision=view.revision + 1
                     )
@@ -1874,6 +2059,10 @@ class Dashboard:
                     self._detail_revision = (
                         view.revision if result and result.data else None
                     )
+                    pending = self._scroll_to_latest
+                    if pending and pending[0] == self._detail_revision:
+                        self._scroll_to_latest = None
+                        self.detail.outputs[pending[1]].text.see("end")
         elif reset:
             self._update_project(None)
         self._select_result(selected)

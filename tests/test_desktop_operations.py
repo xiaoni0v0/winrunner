@@ -111,6 +111,34 @@ class DesktopAdapterTests(unittest.TestCase):
         self.assertEqual((status, body), (202, {"action_id": "accepted"}))
 
     @unittest.skipUnless(sys.platform == "win32", "Windows Runner required")
+    def test_cancel_retains_the_record_and_output_in_both_scopes(self):
+        with tempfile.TemporaryDirectory() as base:
+            runner = Runner(Path(base) / "data")
+            try:
+                with patch.object(runner, "_repo"):
+                    runner.create(
+                        "Demo", b'{"repo_url":"https://example.org/demo.git"}'
+                    )
+                desktop = DesktopRunner(runner, StartReplay())
+                project = runner.command_project("Demo")
+                for name, commands in (
+                    (None, runner.commands),
+                    ("Demo", project.commands),
+                ):
+                    task = commands["0"] = Task("validate", command_id="0")
+                    task.append("stdout", b"saved output")
+                    with patch.object(task.job, "cancel", side_effect=task.finish):
+                        desktop.cancel_command(name, "0")
+                    result = runner.get_command("0", {"stdout": 0}, name=name)
+                    self.assertEqual(result["status"], "cancelled")
+                    self.assertEqual(result["stdout_bytes"], len(b"saved output"))
+                    self.assertEqual(
+                        result["stdout"]["data_base64"], "c2F2ZWQgb3V0cHV0"
+                    )
+            finally:
+                runner.close()
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows Runner required")
     def test_generation_checks_and_raw_export(self):
         with tempfile.TemporaryDirectory() as base:
             runner = Runner(Path(base) / "data")
@@ -271,6 +299,42 @@ class DesktopTkTests(unittest.TestCase):
         self.assertEqual(confirm.call_count, 2)
         self.desktop.delete_command.assert_called_once_with(None, "0")
         self.assertIsNone(d._view.target)
+
+    def test_cancel_command_uses_selected_scope_without_deleting(self):
+        d = self.dashboard
+        self.projects.append(dict(name="Demo", scope="instance", status="idle"))
+        for scope, name, table, commands in (
+            ("global", None, d.commands, self.global_commands),
+            ("project", "Demo", d.project_commands, self.project_commands),
+        ):
+            with self.subTest(scope=scope):
+                task = dict(id="0", status="running")
+                commands.append(task)
+                self.desktop.cancel_command.reset_mock()
+                self.desktop.cancel_command.side_effect = lambda *_: task.update(
+                    status="cancelled"
+                )
+                if name is None:
+                    d.tabs.select(d.commands)
+                else:
+                    d.tabs.select(0)
+                    d.projects.tree.selection_set(name)
+                self.pump(lambda: table.tree.exists("0"))
+                button = d.controls[f"{scope}_cancel"]
+                self.assertTrue(button.instate(["disabled"]))
+                table.tree.selection_set("0")
+                self.pump(lambda: button.instate(["!disabled"]))
+                with patch.object(
+                    gui.messagebox, "askyesno", side_effect=[False, True]
+                ):
+                    button.invoke()
+                    self.desktop.cancel_command.assert_not_called()
+                    button.invoke()
+                    self.pump(lambda: table.tree.set("0", "status") == "已取消")
+                self.desktop.cancel_command.assert_called_once_with(name, "0")
+                self.desktop.delete_command.assert_not_called()
+                self.assertTrue(button.instate(["disabled"]))
+                self.assertEqual(d._view.target, gui.Target(name, "0"))
 
     def test_command_shortcut_preserves_body_and_does_not_block_next_form(self):
         d = self.dashboard
