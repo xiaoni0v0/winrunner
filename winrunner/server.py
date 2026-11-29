@@ -30,6 +30,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 from . import config
 from .runner import (
     ACTIVE_TASK_STATUSES,
+    PROJECT_NAME,
     TERMINAL_TASK_STATUSES,
     APIError,
     Runner,
@@ -351,7 +352,7 @@ class HTTPServer(ThreadingHTTPServer):
             finally:
                 self.shutdown_request(request)
             if self.should_log_request(client_address):
-                LOG.warning("503 connection limit peer=%s", client_address[0])
+                LOG.warning("HTTP connection limit reached peer=%s", client_address[0])
             return
         try:
             super().process_request(request, client_address)
@@ -383,49 +384,111 @@ class HTTPHandler(BaseHTTPRequestHandler):
         super().setup()
 
     def log_request(self, code="-", size="-"):
-        self.request_status = code
+        # BaseHTTPRequestHandler calls this when sending response headers.
+        pass
 
-    def note(self, key: str, value: object) -> None:
-        if isinstance(value, str):
-            token = self.server.token.decode("ascii")
-            if token:
-                value = value.replace(token, "[redacted]")
-            if len(value) > 100:
-                value = value[:97] + "..."
-            self.request_details.append(f"{key}={json.dumps(value, ensure_ascii=True)}")
-        elif type(value) in (int, float):
-            self.request_details.append(f"{key}={value}")
+    @staticmethod
+    def route_key(parts: list[str]) -> tuple[str | None, ...]:
+        key: tuple[str | None, ...] = (
+            (parts[0], None, *parts[2:]) if len(parts) > 1 else tuple(parts)
+        )
+        if len(parts) >= 4 and parts[0] == "projects":
+            key = (*key[:3], None, *key[4:])
+        return key
 
-    def note_body(self, raw: bytes, *fields: str) -> None:
-        # Metadata only; execution still validates and owns the original body.
-        if len(raw) > 16 * 1024:
+    @staticmethod
+    def route_name(key: tuple[str | None, ...]) -> str:
+        return "/" + "/".join(part if part is not None else "{id}" for part in key)
+
+    def log_incoming(self):
+        if not self.server.should_log_request(self.client_address):
             return
+        method = (
+            self.command
+            if self.command
+            in {
+                "GET",
+                "POST",
+                "DELETE",
+                "HEAD",
+                "PUT",
+                "PATCH",
+                "OPTIONS",
+                "CONNECT",
+                "TRACE",
+            }
+            else "other"
+        )
+        route_name = "unknown"
+        details = []
+        token = self.server.token.decode("ascii")
+
+        def note(field, value):
+            if value is not None:
+                if token:
+                    value = value.replace(token, "[redacted]")
+                details.append(f"{field}={json.dumps(value, ensure_ascii=True)}")
+
         try:
-            body = json.loads(raw.decode("utf-8"))
-        except (ValueError, RecursionError):
-            return
-        if not isinstance(body, dict):
-            return
-        for key in fields:
-            value = body.get(key)
-            if key == "repo_url":
-                if isinstance(value, str):
-                    try:
-                        self.note("repo_host", urlsplit(value).hostname)
-                    except ValueError:
-                        pass
-            else:
-                self.note(key, value)
+            parts, raw_query = self.target()
+        except APIError:
+            pass
+        else:
+            key = self.route_key(parts)
+            if key in self.routes:
+                route_name = self.route_name(key)
+                if len(parts) > 1 and parts[0] == "projects":
+                    if PROJECT_NAME.fullmatch(parts[1]):
+                        note("project", parts[1])
+                    command_id = parts[3] if len(parts) > 3 else None
+                else:
+                    command_id = parts[1] if len(parts) > 1 else None
+                if command_id and re.fullmatch(r"[0-9a-z]{1,32}", command_id):
+                    note("id", command_id)
+                try:
+                    query = self.parse_query(raw_query)
+                except APIError:
+                    query = {}
+                for field in (
+                    "stdout_tail",
+                    "stderr_tail",
+                    "stdout_offset",
+                    "stderr_offset",
+                    "limit",
+                    "entry_offset",
+                    "entry_limit",
+                    "include_input",
+                ):
+                    value = query.get(field, "")
+                    if len(value) <= 20 and DECIMAL.fullmatch(value):
+                        note(field, value)
+                status = query.get("status")
+                if status in ACTIVE_TASK_STATUSES | TERMINAL_TASK_STATUSES | {"active"}:
+                    note("status", status)
+        lengths = self.headers.get_all("Content-Length", [])
+        if len(lengths) == 1:
+            length = lengths[0].strip()
+            if len(length) <= 20 and DECIMAL.fullmatch(length):
+                note("content_length", length)
+        ranges = self.headers.get_all("Range", [])
+        if len(ranges) == 1 and re.fullmatch(
+            r"bytes=(?:[0-9]{1,20}-[0-9]{0,20}|-[0-9]{1,20})", ranges[0]
+        ):
+            note("range", ranges[0])
+        LOG.info(
+            "HTTP request %s %s peer=%s%s",
+            method,
+            route_name,
+            self.client_address[0],
+            " " + " ".join(details) if details else "",
+        )
 
     def handle_one_request(self):
         # Keep the base request-line bounds, but route every method after auth.
         self.response_started = False
         self.file_response_aborted = False
-        self.request_status = None
         self.operation = "request"
-        self.request_details: list[str] = []
         log_request = self.server.should_log_request(self.client_address)
-        started = time.monotonic()
         try:
             self.raw_requestline = self.rfile.readline(65537)
             if len(self.raw_requestline) > 65536:
@@ -446,30 +509,15 @@ class HTTPHandler(BaseHTTPRequestHandler):
             # A client may reset the connection during parsing or while we
             # send an error reply. There is no peer left to respond to.
             self.close_connection = True
-        finally:
-            if log_request and self.request_status is not None:
-                elapsed = (time.monotonic() - started) * 1000
-                LOG.info(
-                    "%s %s %.0fms peer=%s%s",
-                    self.request_status,
-                    self.operation,
-                    elapsed,
-                    self.client_address[0],
-                    (
-                        " " + " ".join(self.request_details)
-                        if self.request_details
-                        else ""
-                    ),
-                )
 
     def parse_request(self):
         if not super().parse_request():
             return False
+        self.log_incoming()
         retry = self.server.authenticate(self.client_address[0], self.headers)
         if retry is None:
             return True
         if retry == 0:
-            self.operation = "authentication rejected"
             self.reply(
                 401,
                 {
@@ -481,7 +529,6 @@ class HTTPHandler(BaseHTTPRequestHandler):
                 {"WWW-Authenticate": "Bearer"},
             )
         else:
-            self.operation = "authentication blocked"
             self.reply(
                 429,
                 {
@@ -585,7 +632,6 @@ class HTTPHandler(BaseHTTPRequestHandler):
                     LOG.exception("Response interrupted: %s", self.operation)
                 self.close_connection = True
             elif isinstance(exc, APIError):
-                self.note("error", exc.code)
                 self.reply(exc.status, exc.response_payload())
             elif isinstance(exc, ValueError):  # Includes BadPath.
                 self.reply(
@@ -615,32 +661,21 @@ class HTTPHandler(BaseHTTPRequestHandler):
                 )
 
     def route(self, method, parts, raw_query):
-        key = (parts[0], None, *parts[2:]) if len(parts) > 1 else tuple(parts)
-        if len(parts) >= 4 and parts[0] == "projects":
-            # Project command items have a second variable path segment.
-            key = (*key[:3], None, *key[4:])
+        key = self.route_key(parts)
         route = self.routes.get(key)
         if route is None:
             self.operation = "unknown route"
             raise not_found("Route not found")
         allowed, handler = route
-        route_name = "/" + "/".join(
-            part if part is not None else "{id}" for part in key
-        )
+        route_name = self.route_name(key)
         if method not in allowed:
             self.operation = f"unsupported method {route_name}"
             self.method_error(", ".join(allowed))
             return
         self.operation = f"{method} {route_name}"
         name = parts[1] if len(parts) > 1 else None
-        self.note("project" if parts[0] == "projects" else "id", name)
         extra = parts[3:4] if parts[0] == "projects" else []
-        if extra:
-            self.note("id", extra[0])
         query = self.parse_query(raw_query)
-        for field in ("stdout_offset", "stderr_offset", "limit"):
-            if field in query and DECIMAL.fullmatch(query[field]):
-                self.note(field, query[field])
         handler(self, method, name, query, *extra)
 
     def get_health(self, _method, _name, query):
@@ -658,7 +693,6 @@ class HTTPHandler(BaseHTTPRequestHandler):
             self.reply(200, runner.get_project(name))
         elif method == "POST":
             raw = self.raw_body()
-            self.note_body(raw, "repo_url")
             self.reply(201, runner.create(name, raw))
         else:
             runner.delete_project(name)
@@ -691,7 +725,6 @@ class HTTPHandler(BaseHTTPRequestHandler):
             self.no_query(query)
             raw = self.raw_body()
             accepted_at = time.monotonic()
-            self.note_body(raw, "commit", "interpreter", "script", "timeout")
             self.reply(
                 *self.submit_start(
                     f"action:{name.lower()}",
@@ -708,7 +741,6 @@ class HTTPHandler(BaseHTTPRequestHandler):
         if query.keys() - {"path", "entry_offset", "entry_limit"}:
             raise invalid("Unexpected query parameter")
         relative = query.get("path", "")
-        self.note("path", relative or ".")
         try:
             with self.server.runner.file_entry(
                 name, relative, cancel_read=self.abort_file_response
@@ -745,7 +777,6 @@ class HTTPHandler(BaseHTTPRequestHandler):
             self.no_query(query)
             raw = self.raw_body()
             accepted_at = time.monotonic()
-            self.note_body(raw, "mode", "timeout")
             if name is None:
                 scope = "command"
                 start = lambda: runner.start_command(raw, accepted_at)
@@ -754,9 +785,6 @@ class HTTPHandler(BaseHTTPRequestHandler):
                 scope = project.command_scope
                 start = lambda: runner.start_command(raw, accepted_at, project=project)
             status, result = self.submit_start(scope, raw, start)
-            self.note("id", result.get("id"))
-            if len(raw) > 16 * 1024:
-                self.note("mode", result.get("mode"))
             self.reply(status, result)
 
     def command_task(self, method, name, query, command_id=None):
@@ -839,8 +867,6 @@ class HTTPHandler(BaseHTTPRequestHandler):
                 )
                 return
             file.seek(start)
-            if header is not None:
-                self.note("range", f"{start}-{stop - 1}")
             self.send_response(206 if header is not None else 200)
             self.send_header("Content-Type", "application/octet-stream")
             self.send_header("Content-Length", str(stop - start))

@@ -347,7 +347,7 @@ class HTTPRegressionTests(unittest.TestCase):
             self.assertEqual(len(workers), 1)
             self.assertFalse(workers[0].is_alive())
 
-    def test_project_creation_uses_path_name_and_logs_only_repository_host(self):
+    def test_project_creation_uses_path_name_without_logging_repository(self):
         self.start_server(reported_peer="203.0.113.42")
         self.runner.create.return_value = {"name": "Demo", "status": "idle"}
         payload = b'{"repo_url":"https://git.example.invalid/private-path"}'
@@ -358,7 +358,7 @@ class HTTPRegressionTests(unittest.TestCase):
         self.runner.create.assert_called_once_with("Demo", payload)
         text = "\n".join(logs.output)
         self.assertIn('project="Demo"', text)
-        self.assertIn('repo_host="git.example.invalid"', text)
+        self.assertNotIn("git.example.invalid", text)
         self.assertNotIn("private-path", text)
 
     def test_process_cleanup_diagnostics_use_service_logging(self):
@@ -426,21 +426,83 @@ class HTTPRegressionTests(unittest.TestCase):
             text = console.getvalue()
             self.assertEqual(logfile.read_text(encoding="utf-8"), "old run\n" + text)
         for marker in (
-            "202 POST /commands",
-            'mode="ps"',
-            "timeout=0",
-            'id="z"',
-            "202 POST /projects/{id}/actions",
+            "HTTP request POST /commands",
+            "HTTP request POST /projects/{id}/actions",
             'project="demo"',
-            'commit="abc1234"',
-            'interpreter="python"',
-            'script="[redacted]',
+            'content_length="',
         ):
             self.assertIn(marker, text)
-        for secret in (TOKEN, "never log this command", "never log this argument"):
-            self.assertNotIn(secret, text)
+        for excluded in (
+            TOKEN,
+            "never log this command",
+            "never log this argument",
+            'id="z"',
+            "mode=",
+            "timeout=",
+            "commit=",
+            "interpreter=",
+            "script=",
+            "202 POST",
+        ):
+            self.assertNotIn(excluded, text)
         self.assertTrue(
             all(len(line) <= 80 and line.isascii() for line in text.splitlines())
+        )
+
+    def test_request_logs_before_request_body_arrives_and_not_after_reply(self):
+        self.start_server(reported_peer="203.0.113.42")
+        self.runner.start_command.return_value = (202, {"id": "result-id"})
+        entered = threading.Event()
+        original = logging.getLogger("winrunner").info
+
+        def capture(*args, **kwargs):
+            original(*args, **kwargs)
+            if args[0].startswith("HTTP request "):
+                entered.set()
+
+        with (
+            self.assertLogs("winrunner", "INFO") as logs,
+            patch("winrunner.server.LOG.info", side_effect=capture),
+        ):
+            with socket.create_connection(("127.0.0.1", self.port), timeout=3) as conn:
+                conn.sendall(
+                    f"POST /commands HTTP/1.1\r\nHost: localhost\r\n"
+                    f"Authorization: Bearer {TOKEN}\r\n"
+                    "Idempotency-Key: private-key\r\nContent-Length: 2\r\n\r\n".encode(
+                        "ascii"
+                    )
+                )
+                self.assertTrue(entered.wait(3))
+                self.runner.start_command.assert_not_called()
+                conn.sendall(b"{}")
+                with http.client.HTTPResponse(conn) as response:
+                    response.begin()
+                    self.assertEqual(response.status, 202)
+                    response.read()
+                self.assertTrue(self.server.worker_done.wait(3))
+        self.assertEqual(
+            logs.output,
+            [
+                'INFO:winrunner:HTTP request POST /commands peer=203.0.113.42 content_length="2"'
+            ],
+        )
+
+    def test_request_logs_only_recognized_route_and_allowlisted_query_fields(self):
+        self.start_server(reported_peer="203.0.113.42")
+        self.runner.list_commands.return_value = []
+        with self.assertLogs("winrunner", "INFO") as logs:
+            self.request(
+                "GET", "/projects/Demo/commands?status=running&secret=never-log"
+            )
+            self.request("GET", "/private-path?token=never-log", auth=False)
+            self.request("GET", f"/projects/{TOKEN}/files?path=private-file")
+        self.assertEqual(
+            logs.output,
+            [
+                'INFO:winrunner:HTTP request GET /projects/{id}/commands peer=203.0.113.42 project="Demo" status="running"',
+                "INFO:winrunner:HTTP request GET unknown peer=203.0.113.42",
+                'INFO:winrunner:HTTP request GET /projects/{id}/files peer=203.0.113.42 project="[redacted]"',
+            ],
         )
 
     def test_loopback_requests_are_silent_in_console_and_file(self):
