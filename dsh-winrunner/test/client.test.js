@@ -142,6 +142,34 @@ test('two-field tool schema works with strict transport and returns directly rep
   ])
 })
 
+test('advertises Git for Windows Bash and submits unchanged Bash text in either command scope only', async t => {
+  const client = await fixture(t)
+  const seen = []
+  await client.configure(await server(t, (req, res, body) => {
+    seen.push([req.method, req.url, JSON.parse(body)])
+    json(res, { id: '0', mode: 'bash', status: 'succeeded' })
+  }))
+  const help = group => client.tools.get(`winrunner_${group}`).parameters.properties.params_json.description
+  assert.match(help('command'), /bash（Git for Windows Bash）/)
+  assert.doesNotMatch(help('action'), /bash/i)
+  const start = (group, params) => client.run(group, { op: 'start', params_json: JSON.stringify(params) })
+  const command = `value='中文 \\ path'\nprintf '%s\\n' "$value"\n`
+  const input = { mode: 'bash', command }
+  for (const scope of [{}, { name: 'Demo' }]) {
+    const result = await start('command', { ...input, ...scope, status_only: true })
+    assert.equal(result.outcome, 'succeeded')
+    assert.equal(result.mode, 'bash')
+  }
+  assert.equal((await start('command', { ...input, mode: 'wsl' })).error.code, 'invalid_input')
+  assert.equal((await start('action', {
+    name: 'Demo', commit: 'abc1234', interpreter: 'python', script: 'task.py', mode: 'bash',
+  })).error.code, 'invalid_input')
+  assert.deepEqual(seen, [
+    ['POST', '/commands', { ...input, timeout: 0 }],
+    ['POST', '/projects/Demo/commands', { ...input, timeout: 0 }],
+  ])
+})
+
 test('keeps project command scope through start, preview, wait, pagination, list and delete', async t => {
   const client = await fixture(t)
   const seen = []

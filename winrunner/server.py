@@ -902,6 +902,27 @@ class HTTPHandler(BaseHTTPRequestHandler):
                 remaining -= len(data)
 
 
+def missing_dependencies() -> list[str]:
+    required = {
+        "Git for Windows (GIT)": config.GIT,
+        "CMD (CMD)": config.CMD,
+        "Windows PowerShell (POWERSHELL)": config.POWERSHELL,
+        "Git Bash (BASH; bundled with Git for Windows)": config.BASH,
+        **{
+            f"Action interpreter {alias!r}": executable
+            for alias, (executable, _options) in config.INTERPRETERS.items()
+        },
+    }
+    missing = []
+    for name, executable in required.items():
+        if executable:
+            path = Path(executable)
+            if path.is_absolute() and path.is_file():
+                continue
+        missing.append(f"{name}: {executable or 'not found'}")
+    return missing
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="WinRunner HTTP compute service")
     parser.add_argument("--nogui", action="store_true", help="run without Tkinter")
@@ -919,6 +940,11 @@ def main() -> None:
             "Set TOKEN in winrunner/config.py to a non-placeholder ASCII token without spaces"
         )
     with service_logging(LOG_FILE, token):
+        missing = missing_dependencies()
+        if missing:
+            for item in missing:
+                LOG.error("Required executable missing: %s", item)
+            sys.exit(1)
         try:
             serve(token, nogui=args.nogui)
         except Exception:

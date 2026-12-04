@@ -12,13 +12,13 @@
 
 ## 运行 WinRunner 服务
 
-在 Windows 上使用 Python 3.10+ 和 Git for Windows。在 [winrunner/config.py](<winrunner/config.py>) 中设置自己的令牌，不要将真实令牌提交到 Git。然后在仓库根目录运行：
+在 Windows 上使用 Python 3.10+ 和带 Git Bash 的 Git for Windows。启动时会检查 Git、CMD、Windows PowerShell、Git Bash 和所有已配置的 Action 解释器；缺少任何一项都会列出并退出。在 [winrunner/config.py](<winrunner/config.py>) 中设置自己的令牌，不要将真实令牌提交到 Git。然后在仓库根目录运行：
 
 ```powershell
 python main.py
 ```
 
-默认打开本机控制台，可按状态筛选命令、取消命令并保留日志，也可直接查看日志末尾。不需要桌面时用 `python main.py --nogui`。
+默认打开本机控制台。全局和项目命令均支持 CMD、PowerShell 和 Git Bash，可按状态筛选、取消命令并保留日志，也可直接查看日志末尾。不需要桌面时用 `python main.py --nogui`。
 
 - [部署、本机控制台和回归测试](<docs/README.md>)
 - [HTTP API 和任务生命周期](<docs/API.md>)

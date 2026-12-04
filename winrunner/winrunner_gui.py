@@ -95,7 +95,8 @@ COMMAND_COLUMNS = (
 
 JsonObject = dict[str, object]
 Column = tuple[str, str, int, bool]
-SHELL_ORDER = {"cmd": 0, "ps": 1}
+SHELL_LABELS = {"cmd": "CMD", "ps": "PowerShell", "bash": "Git Bash"}
+SHELL_ORDER = {mode: index for index, mode in enumerate(SHELL_LABELS)}
 STATUS_ORDER = {
     status: index
     for index, status in enumerate(
@@ -319,7 +320,7 @@ def _rows(response: Response | None, collection: str) -> tuple[list[Row], str]:
         finish = entry.get("finished_at")
         values = (
             key,
-            {"cmd": "CMD", "ps": "PowerShell"}.get(mode, mode),
+            SHELL_LABELS.get(mode, mode),
             label,
             PHASES.get(phase, phase),
             str(exit_code) if type(exit_code) is int else DASH,
@@ -895,7 +896,7 @@ class TaskDetail(tk.Frame):
     def show(self, view: View, result: Response | None) -> None:
         data = result.data if result and result.data else {}
         exit_code = data.get("exit_code")
-        mode = {"cmd": "CMD", "ps": "PowerShell"}.get(_text(data.get("mode")))
+        mode = SHELL_LABELS.get(_text(data.get("mode")))
         meta = f"{_status(data)}  ·  {_phase(data)}  ·  退出码 {exit_code if type(exit_code) is int else DASH}"
         self.meta.set_text(
             (

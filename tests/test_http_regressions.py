@@ -22,12 +22,90 @@ from winrunner.server import (
     HTTPHandler,
     HTTPServer,
     ThreadingHTTPServer,
+    main,
+    missing_dependencies,
     serve,
     serve_with_gui,
     service_logging,
 )
 
 TOKEN = "test-bearer-token"
+
+
+class StartupDependencyTests(unittest.TestCase):
+    def test_git_bash_is_resolved_from_git_install_not_path(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            git = root / "cmd" / "git.exe"
+            bash = root / "bin" / "bash.exe"
+            real_bash = root / "usr" / "bin" / "bash.exe"
+            dll = root / "usr" / "bin" / "msys-2.0.dll"
+            for path in (git, bash, real_bash, dll):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            mingw_git = root / "mingw64" / "bin" / "git.exe"
+            mingw_git.parent.mkdir(parents=True)
+            mingw_git.touch()
+            self.assertEqual(config.git_bash(str(git)), bash)
+            self.assertEqual(config.git_bash(str(mingw_git)), bash)
+            dll.unlink()
+            self.assertIsNone(config.git_bash(str(git)))
+            self.assertIsNone(config.git_bash(None))
+
+    def test_checks_all_required_executables_and_every_action_alias(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            executable = root / "available.exe"
+            executable.touch()
+            with patch.multiple(
+                config,
+                GIT=str(executable),
+                CMD=executable,
+                POWERSHELL=executable,
+                BASH=executable,
+                INTERPRETERS={"custom": (str(executable), ("-x",))},
+            ):
+                self.assertEqual(missing_dependencies(), [])
+            with patch.multiple(
+                config,
+                GIT=None,
+                CMD=root,
+                POWERSHELL=root / "missing.exe",
+                BASH=None,
+                INTERPRETERS={"custom": (None, ()), "relative": ("thing.exe", ())},
+            ):
+                missing = missing_dependencies()
+            self.assertEqual(len(missing), 6)
+            for name in (
+                "Git for Windows",
+                "CMD",
+                "Windows PowerShell",
+                "Git Bash",
+                "custom",
+                "relative",
+            ):
+                self.assertTrue(any(name in line for line in missing), missing)
+
+    def test_missing_dependencies_refuse_startup_and_report_all(self):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(sys, "argv", ["main.py", "--nogui"]),
+            patch.object(config, "TOKEN", TOKEN),
+            patch("winrunner.server.LOG_FILE", Path(folder) / "service.log"),
+            patch(
+                "winrunner.server.missing_dependencies",
+                return_value=["Git Bash", "Action interpreter 'node'"],
+            ),
+            patch("winrunner.server.serve") as serve_mock,
+            redirect_stdout(io.StringIO()) as console,
+        ):
+            with self.assertRaises(SystemExit) as exit_info:
+                main()
+        self.assertEqual(exit_info.exception.code, 1)
+        serve_mock.assert_not_called()
+        text = " ".join(console.getvalue().split())
+        self.assertIn("Required executable missing: Git Bash", text)
+        self.assertIn("Required executable missing: Action interpreter 'node'", text)
 
 
 class QuietHandler(HTTPHandler):

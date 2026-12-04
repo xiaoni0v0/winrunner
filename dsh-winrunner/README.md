@@ -29,6 +29,8 @@ WinRunner 的 Host-only 客户端，不需要额外安装 Node 依赖。WinRunne
 
 `winrunner_command` 的所有操作都接受可选的 `name`；省略则使用全局集合。`list` 可传 `status: "active"`（准备中、运行中、取消中），或 `preparing`、`running`、`cancelling`、`succeeded`、`failed`、`cancelled` 之一精确筛选；省略列全部。各集合可以有相同的 `id`，查询、等待、取消或删除时要带上启动时的项目名。`next_get` 和 `next_wait` 会保留这个参数。
 
+项目和全局的 `start` 都接受 `mode: "cmd"`、`"ps"` 或 `"bash"`。`bash` 需要支持该模式的新版 Runner，使用 Git for Windows 自带的 Bash，不使用 WSL。PowerShell 和 Bash 都可直接传多行命令原文。
+
 项目命令从当前工作树启动，不重置目录、不覆盖已有日志。命令之间以及命令与 Action 可以并行，调用端需协调共享文件；Action 仍可能重置工作树。详见 [项目命令 API](<../docs/API.md#项目命令>)。
 
 - 短任务可以给 `start` 传 `wait_seconds: 5`。任务已结束且有输出时，客户端顺带读取两路短日志；如果补读失败，仍返回原任务结果，并单列 `logs_error`。`start` 默认不等（0 秒），最多等 60 秒；终态日志是额外的只读请求，最多再等 4 秒。

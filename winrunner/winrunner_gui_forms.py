@@ -20,12 +20,14 @@ from .winrunner_gui import (
     MONO,
     MUTED,
     RED,
+    SHELL_LABELS,
     TEAL,
     FitLabel,
     _label,
 )
 
 FormKind = Literal["project", "action", "command"]
+COMMAND_MODES = {SHELL_LABELS[mode]: mode for mode in ("ps", "cmd", "bash")}
 
 
 class SubmitForm(tk.Toplevel):
@@ -81,7 +83,7 @@ class SubmitForm(tk.Toplevel):
                 size=8,
             ).grid(row=4, column=1, sticky="w")
         else:
-            self._field(form, 0, "mode", "Shell", choices=("PowerShell", "CMD"))
+            self._field(form, 0, "mode", "Shell", choices=tuple(COMMAND_MODES))
             _label(form, "命令正文", bg=BG).grid(
                 row=1, column=0, columnspan=2, sticky="w"
             )
@@ -214,7 +216,10 @@ class SubmitForm(tk.Toplevel):
                 raise ValueError("等待时间须为非负有限秒数。") from None
             result["timeout"] = timeout
         if self.kind == "command":
-            result["mode"] = "cmd" if values["mode"] == "CMD" else "ps"
+            mode = COMMAND_MODES.get(values["mode"])
+            if mode is None:
+                raise ValueError("请选择 Shell。")
+            result["mode"] = mode
             result["command"] = self.command_text.get("1.0", "end-1c")
             if not str(result["command"]).strip():
                 raise ValueError("请输入命令。")

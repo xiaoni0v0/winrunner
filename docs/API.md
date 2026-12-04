@@ -77,7 +77,7 @@ GET 和 DELETE 在没有 Action 时返回 `404`，项目正在删除或删除未
 
 | 接口 | 结果 |
 |---|---|
-| `POST /projects/{name}/commands` | 提交一条 CMD 或 PowerShell 命令，返回 `200` / `202` 和 `Command`。字段见[命令请求与响应](<#命令请求与响应>)。 |
+| `POST /projects/{name}/commands` | 提交一条 CMD、PowerShell 或 Git Bash 命令，返回 `200` / `202` 和 `Command`。字段见[命令请求与响应](<#命令请求与响应>)。 |
 | `GET /projects/{name}/commands` | `200`：`{"commands":[Command, …]}`，只列该项目的命令，不含日志正文，可[按状态过滤](<#命令状态过滤>)。 |
 | `GET /projects/{name}/commands/{id}` | `200`：指定的 `Command`，可[读取日志](<#增量日志>)。 |
 | `POST /projects/{name}/commands/{id}/cancel` | 强制终止该命令的进程树，等待退出，保留记录和日志，返回 `204`。 |
@@ -95,7 +95,7 @@ GET 和 DELETE 在没有 Action 时返回 `404`，项目正在删除或删除未
 
 | 接口 | 结果 |
 |---|---|
-| `POST /commands` | 提交一条 CMD 或 PowerShell 命令，返回 `200` / `202` 和 `Command`。字段见[命令请求与响应](<#命令请求与响应>)。 |
+| `POST /commands` | 提交一条 CMD、PowerShell 或 Git Bash 命令，返回 `200` / `202` 和 `Command`。字段见[命令请求与响应](<#命令请求与响应>)。 |
 | `GET /commands` | `200`：`{"commands":[Command, …]}`，只列全局命令，不含日志正文，可[按状态过滤](<#命令状态过滤>)。 |
 | `GET /commands/{id}` | `200`：指定的 `Command`，可[读取日志](<#增量日志>)。 |
 | `POST /commands/{id}/cancel` | 强制终止该命令的进程树，等待退出，保留记录和日志，返回 `204`。 |
@@ -142,13 +142,13 @@ Action、项目命令和全局命令的 POST 都可传 `timeout`：非负有限�
 
 | POST 字段 | 含义 |
 |---|---|
-| `mode` | string；`cmd`（Windows 命令提示符）或 `ps`（Windows PowerShell）。 |
-| `command` | string；一段 shell 命令，不接受数组。`ps` 支持多行，JSON 中用 `\n` 传输换行。 |
+| `mode` | string；`cmd`（Windows 命令提示符）、`ps`（Windows PowerShell）或 `bash`（Git for Windows 自带的 Bash）。 |
+| `command` | string；一段 shell 命令，不接受数组。`ps` 和 `bash` 支持多行，JSON 中用 `\n` 传输换行。 |
 | `timeout`（可选） | number；见[提交与等待](<#提交与等待>)。 |
 
 命令提交被接收后先分配 ID，再校验正文。正文校验失败时仍返回 `400 invalid_request`，并附 `command` 状态快照（`phase: validate`，`mode: null`）；可按其中的 `id` 查询或删除该记录。幂等重放不会分配新 ID。
 
-`Command` 是 `Task` 加 `id` 和 `mode`。`id` 为小写 36 进制字符串（`0` 至 `z`，然后 `10` 等）。两种命令均非交互运行，可以自行 `cd`；一次命令改变的当前目录不会传给下一次。
+`Command` 是 `Task` 加 `id` 和 `mode`。`id` 为小写 36 进制字符串（`0` 至 `z`，然后 `10` 等）。三种模式均非交互运行，可以自行 `cd`；一次命令改变的当前目录不会传给下一次。`bash` 只用于 Commands，调用与 `git.exe` 同一套 Git for Windows 的 Bash，不使用 WSL，不读取 Bash 启动脚本，也不改变 Action 的解释器白名单。
 
 全局和项目的单条命令 GET 都可加 `include_input=1`，额外返回 `command`（提交时的完整字符串，含原有换行）。单条 Action GET 加同一参数时额外返回 `action_id`，可用来识别 Action 是否被替换。该参数可与日志读取参数一起使用，只接受值 `1`。默认响应、列表和服务日志不包含命令原文；原文可能含敏感信息，按需读取。
 

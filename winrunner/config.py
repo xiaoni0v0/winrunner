@@ -18,14 +18,41 @@ PROJECT_DRAIN_TIMEOUT = (
     5.0  # Seconds to release HTTP readers / stop work before project deletion.
 )
 
-# Aliases map to (absolute executable path, fixed argument tuple). An absent
-# optional executable is reported as a launch error, not an unknown alias.
+# Aliases map to (absolute executable path, fixed argument tuple).
+# Every configured alias must resolve to an executable before startup.
 INTERPRETERS = {
     "python": (sys.executable, ("-u",)),
     "python3": (sys.executable, ("-u",)),
     "node": (shutil.which("node.exe"), ()),
 }
 GIT = shutil.which("git.exe")
+
+
+def git_bash(git: str | None) -> Path | None:
+    """Find Bash inside the same Git for Windows installation, never on PATH."""
+    if not git:
+        return None
+    try:
+        path = Path(git).resolve(strict=True)
+        if path.parent.name.lower() not in {"bin", "cmd"}:
+            return None
+        root = path.parent.parent
+        if root.name.lower() in {"mingw64", "mingw32", "clangarm64"}:
+            root = root.parent
+        bash = root / "bin" / "bash.exe"
+        # bin/bash.exe launches usr/bin/bash.exe, which needs the MSYS2 runtime.
+        # Don't fall back to a PATH/WSL executable or to a launcher alone.
+        files = (bash, root / "usr/bin/bash.exe", root / "usr/bin/msys-2.0.dll")
+        if all(
+            file.is_file() and file.resolve().is_relative_to(root) for file in files
+        ):
+            return bash
+    except OSError:
+        pass
+    return None
+
+
+BASH = git_bash(GIT)
 SYSTEM32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
 CMD = SYSTEM32 / "cmd.exe"
 POWERSHELL = SYSTEM32 / "WindowsPowerShell" / "v1.0" / "powershell.exe"

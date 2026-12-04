@@ -2,7 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { ClientError, limits, requestRunner } from './client.js'
 
 export const inject = ['tools']
-const modes = ['cmd', 'ps']
+const modes = ['cmd', 'ps', 'bash']
 const encodings = ['utf8', 'base64']
 const projectName = /^[a-z\d][a-z\d_-]{0,63}$/i
 const commandId = /^[a-z\d_-]{1,128}$/i
@@ -45,7 +45,7 @@ const groups = {
   command: {
     description: `运行和管理项目内或全局的 Windows 命令。项目命令不重置工作树，可与 Action 并行。cancel 强制终止进程树并保留记录和日志；delete 强制终止并删除。${taskFlow}`,
     ops: ['start', 'get', 'wait', 'list', 'cancel', 'delete'],
-    params: `所有操作可传 name 指定项目，省略则用全局。list 可传 status：active 表示未结束（preparing/running/cancelling），也可精确匹配这三个状态或 succeeded/failed/cancelled；省略列全部。start：{"name":"demo","mode":"ps","command":"Write-Output 'hello'"}，mode 用 ps 或 cmd。get/wait/cancel/delete 用同一作用域的 id，如 {"name":"demo","id":"0"}。get/wait 可用 include_input:true 读取原命令，注意其中可能含敏感信息。${taskOptions}${startKeyHelp}项目删后重建时，不用旧键恢复提交。`,
+    params: `所有操作可传 name 指定项目，省略则用全局。list 可传 status：active 表示未结束（preparing/running/cancelling），也可精确匹配这三个状态或 succeeded/failed/cancelled；省略列全部。start：{"name":"demo","mode":"ps","command":"Write-Output 'hello'"}。mode 可用 ps（PowerShell）、cmd（CMD）或 bash（Git for Windows Bash）。get/wait/cancel/delete 用同一作用域的 id，如 {"name":"demo","id":"0"}。get/wait 可用 include_input:true 读取原命令，注意其中可能含敏感信息。${taskOptions}${startKeyHelp}项目删后重建时，不用旧键恢复提交。`,
   },
 }
 

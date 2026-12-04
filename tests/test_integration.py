@@ -367,6 +367,28 @@ class CommandIntegrationTests(RunnerCase):
         self.assertEqual(failed["exit_code"], 7)
         self.call(404, "GET", endpoint)
 
+    def test_global_bash_preserves_multiline_input_logs_and_exit_code(self):
+        command = (
+            "value='双引号 \"kept\" and a backslash \\'\n"
+            'printf "%s\\n" "$value"\n'
+            'printf "%s\\n" "$HOME"\n'
+            'printf "error text\\n" >&2\n'
+            "exit 7"
+        )
+        task = self.call(200, "POST", "/commands", {"mode": "bash", "command": command})
+        endpoint = "/commands/" + task["id"]
+        result = self.finished(endpoint, expected="failed")
+        self.assertEqual(result["mode"], "bash")
+        self.assertEqual(result["exit_code"], 7)
+        self.assertEqual(
+            log_bytes(result, "stdout").splitlines()[0].decode(),
+            '双引号 "kept" and a backslash \\',
+        )
+        self.assertEqual(log_bytes(result, "stderr"), b"error text\n")
+        self.assertEqual(
+            self.call(200, "GET", endpoint + "?include_input=1")["command"], command
+        )
+
     def test_powershell_suppresses_progress_without_losing_real_errors(self):
         def run(command, status="succeeded"):
             task = self.call(
@@ -829,6 +851,19 @@ class ProjectIntegrationTests(RunnerCase):
         self.call(404, "GET", project)
         self.assertFalse(list(self.data.rglob("read me.txt")))
         self.register()
+
+    def test_project_bash_runs_in_worktree(self):
+        project = self.register()
+        command = "test -f 'script with spaces.py' || exit 9\nprintf '%s' 'project bash' > 'bash output.txt'"
+        url = project + "/commands"
+        task = self.call(200, "POST", url, {"mode": "bash", "command": command})
+        self.assertEqual(task["mode"], "bash")
+        self.assertEqual(task["status"], "succeeded")
+        self.assertEqual(
+            self.request("GET", project + "/files?path=bash%20output.txt")[:2],
+            (200, b"project bash"),
+        )
+        self.assertEqual(self.call(200, "GET", "/commands"), {"commands": []})
 
     def test_project_commands_isolate_ids_replays_and_logs(self):
         project = self.register()

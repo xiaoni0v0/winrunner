@@ -255,6 +255,70 @@ class IntegratedTests(unittest.TestCase):
 
 
 class TkLayoutTests(unittest.TestCase):
+    def test_bash_submission_is_available_in_both_command_scopes_only(self) -> None:
+        try:
+            root = gui.tk.Tk()
+        except gui.tk.TclError as exc:
+            self.skipTest(f"Tk display unavailable: {exc}")
+        desktop = MagicMock()
+        dashboard = gui.Dashboard(
+            root, snapshot=MagicMock(), is_running=lambda: True, desktop=desktop
+        )
+        self.addCleanup(dashboard.close)
+        if dashboard._after_id is not None:
+            root.after_cancel(dashboard._after_id)
+            dashboard._after_id = None
+        project = gui.ProjectSelection("Demo", "demo-scope")
+        health = gui.Response({"run_id": "test"})
+        projects = gui.Response(
+            {"projects": [{"name": project.name, "scope": project.scope}]}
+        )
+        command = "value='中文 \\ path'\nprintf '%s\\n' \"$value\"\n"
+        with (
+            patch.object(dashboard, "_schedule"),
+            patch.object(dashboard, "_operate", return_value=False) as operate,
+        ):
+            dashboard._show(gui.Snapshot(health, projects))
+            dashboard.projects.tree.selection_set(project.name)
+            root.update()
+            dashboard.controls["run_action"].invoke()
+            action = dashboard._forms[("start_action", project.scope)]
+            self.assertNotIn("mode", action._fields)
+            self.assertNotIn("bash", action._editors[1].cget("values"))
+            action.destroy()
+
+            for scope, selection in (("project", project), ("global", None)):
+                with self.subTest(scope=scope):
+                    if selection is None:
+                        dashboard.tabs.select(dashboard.commands)
+                        root.update()
+                    dashboard.controls[f"{scope}_submit"].invoke()
+                    form = dashboard._forms[
+                        ("start_command", selection.scope if selection else "")
+                    ]
+                    shell = form._editors[0]
+                    assert isinstance(shell, gui.ttk.Combobox)
+                    self.assertEqual(
+                        shell.cget("values"), ("PowerShell", "CMD", "Git Bash")
+                    )
+                    self.assertEqual(shell.get(), "PowerShell")
+                    form.command_text.insert("1.0", command)
+                    for index, mode in enumerate(("ps", "cmd", "bash")):
+                        shell.current(index)
+                        self.assertEqual(form.values()[0]["mode"], mode)
+                    operate.reset_mock()
+                    desktop.start_command.reset_mock()
+                    form.submit_button.invoke()
+                    operate.assert_called_once()
+                    work = operate.call_args.args[1]
+                    work()
+                    desktop.start_command.assert_called_once_with(
+                        selection,
+                        {"mode": "bash", "command": command, "timeout": 0},
+                        "",
+                    )
+                    form.destroy()
+
     def test_command_table_heading_divider_is_a_native_resize_handle(self) -> None:
         try:
             root = gui.tk.Tk()
@@ -560,6 +624,26 @@ class TkLayoutTests(unittest.TestCase):
                     detail.times._text,
                     f"开始：{gui._local_time(start)}  ·  结束：{gui._local_time(end)}",
                 )
+
+    def test_bash_detail_shows_shell_and_original_command(self) -> None:
+        try:
+            root = gui.tk.Tk()
+        except gui.tk.TclError as exc:
+            self.skipTest(f"Tk display unavailable: {exc}")
+        self.addCleanup(root.destroy)
+        detail = gui.TaskDetail(root, lambda: None, lambda *_: None)
+        root.update_idletasks()
+        command = "printf '中文\\n'\n"
+        result = gui.Response(
+            {"mode": "bash", "status": "succeeded", "command": command}
+        )
+        for project in (None, "Demo"):
+            with self.subTest(project=project):
+                target = gui.Target(project, "0")
+                detail.open(target)
+                detail.show(gui.View(project, target), result)
+                self.assertTrue(detail.meta._text.startswith("Git Bash  ·  "))
+                self.assertEqual(detail.input.value, command)
 
     def test_switching_command_keeps_detail_tab_until_collapsed(self) -> None:
         try:
@@ -876,6 +960,23 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual([row.key for row in ordered], ["10", "z"])
         self.assertEqual(ordered[0].values[4], "0")
         self.assertEqual(ordered[1].values[1], "PowerShell")
+
+    def test_shell_sort_recognizes_bash_before_unknown_modes(self) -> None:
+        commands = gui.Response(
+            {
+                "commands": [
+                    {"id": str(index), "mode": mode}
+                    for index, mode in enumerate(("cmd", "ps", "bash", "future"))
+                ]
+            }
+        )
+        rows, error = gui._rows(commands, "commands")
+        self.assertFalse(error)
+        by_shell = gui._sort_commands(rows, "mode", descending=False)
+        self.assertEqual(
+            [row.values[1] for row in by_shell],
+            ["CMD", "PowerShell", "Git Bash", "future"],
+        )
 
     def test_command_columns_sort_by_raw_values_with_newest_id_breaking_ties(
         self,

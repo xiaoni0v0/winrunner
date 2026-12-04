@@ -192,8 +192,8 @@ def action_body(raw):
 def command_body(raw):
     body = object_body(raw)
     mode, command = body.get("mode"), body.get("command")
-    if mode not in ("cmd", "ps") or not clean_string(command):
-        raise invalid("Expected mode (cmd or ps) and a command string")
+    if mode not in ("cmd", "ps", "bash") or not clean_string(command):
+        raise invalid("Expected mode (cmd, ps, or bash) and a command string")
     return mode, command, timeout_value(body)
 
 
@@ -345,11 +345,17 @@ class Task:
 
     def run(self, argv, *, executable, cwd):
         self.stage("launch")
+        env = child_env()
+        if self.mode == "bash":
+            # Non-interactive Bash otherwise sources BASH_ENV before the command.
+            env = {
+                key: value for key, value in env.items() if key.upper() != "BASH_ENV"
+            }
         return self.job.run(
             argv,
             executable=executable,
             cwd=cwd,
-            env=child_env(),
+            env=env,
             stdout=lambda data: self.append("stdout", data),
             stderr=lambda data: self.append("stderr", data),
             on_started=self.started,
@@ -1083,6 +1089,13 @@ class Runner:
                 ]
                 # CreateProcessW allows at most 32,767 UTF-16 code units,
                 # including the terminating NUL and the encoded command.
+                if len(subprocess.list2cmdline(argv).encode("utf-16-le")) >= 65534:
+                    raise OSError("The command line is too long.")
+            elif task.mode == "bash":
+                if config.BASH is None:
+                    raise FileNotFoundError("Git for Windows Bash was not found")
+                executable = str(config.BASH)
+                argv = [executable, "--noprofile", "--norc", "-c", command]
                 if len(subprocess.list2cmdline(argv).encode("utf-16-le")) >= 65534:
                     raise OSError("The command line is too long.")
             else:
