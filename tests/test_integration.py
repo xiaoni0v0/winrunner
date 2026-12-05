@@ -315,7 +315,9 @@ class CommandIntegrationTests(RunnerCase):
         self.assertIn(b"Set TOKEN in winrunner/config.py", result.stderr)
 
     def test_health_and_authentication_precede_request_processing(self):
-        health = self.call(200, "GET", "/health")
+        status, health, headers = self.request("GET", "/health")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Server"], f"WinRunner/{__version__}")
         self.assertEqual(health["version"], __version__)
         self.assertGreater(health["cpu"]["logical_cores"], 0)
         cpu = health["cpu"]["usage_percent"]

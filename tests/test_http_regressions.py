@@ -61,6 +61,32 @@ class StartupDependencyTests(unittest.TestCase):
             self.assertIsNone(config.git_bash(str(git)))
             self.assertIsNone(config.git_bash(None))
 
+    def test_git_bash_probe_resolves_shim_and_requires_bundled_runtime(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder).resolve()
+            shim = base / "shims" / "git.exe"
+            install = base / "Git with spaces"
+            bash = install / "bin/bash.exe"
+            runtime = install / "usr/bin/msys-2.0.dll"
+            exec_path = install / "mingw64/libexec/git-core"
+            exec_path.mkdir(parents=True)
+            for path in (shim, bash, install / "usr/bin/bash.exe", runtime):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            with (
+                patch.dict(config.os.environ, {"GIT_EXEC_PATH": "override"}),
+                patch.object(config.subprocess, "run") as probe,
+            ):
+                probe.return_value.stdout = (exec_path.as_posix() + "\r\n").encode()
+                self.assertEqual(config.git_bash(str(shim)), bash)
+                self.assertEqual(probe.call_args.args[0], [str(shim), "--exec-path"])
+                self.assertEqual(probe.call_args.kwargs["timeout"], 3)
+                self.assertNotIn("GIT_EXEC_PATH", probe.call_args.kwargs["env"])
+                runtime.unlink()
+                self.assertIsNone(config.git_bash(str(shim)))
+                probe.side_effect = config.subprocess.TimeoutExpired("git", 3)
+                self.assertIsNone(config.git_bash(str(shim)))
+
     def test_checks_all_required_executables_and_every_action_alias(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

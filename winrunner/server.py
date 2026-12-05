@@ -380,6 +380,9 @@ class HTTPHandler(BaseHTTPRequestHandler):
     server_version = f"WinRunner/{__version__}"
     sys_version = ""
 
+    def version_string(self) -> str:
+        return self.server_version
+
     def setup(self):
         self.request.settimeout(30)
         super().setup()

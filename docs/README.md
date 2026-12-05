@@ -8,7 +8,7 @@
 
 ## 运行 Python 服务
 
-- 支持 Windows 10 / Windows Server 2016 或更新版本。需要 Python 3.10+、CMD、Windows PowerShell，以及 `PATH` 上的 Git for Windows（安装中须包含 Git Bash）。Runner 从 `git.exe` 所在的 Git 安装目录查找 Bash，不使用 WSL 或 `PATH` 上的其他 `bash.exe`。Runner 不依赖第三方 Python 包。
+- 支持 Windows 10 / Windows Server 2016 或更新版本。需要 Python 3.10+、CMD、Windows PowerShell，以及 `PATH` 上的 Git for Windows（安装中须包含 Git Bash）。Runner 从 `git.exe` 对应的 Git 安装目录查找 Bash；如果 `git.exe` 是转发程序，会用 `git --exec-path` 定位安装目录。不使用 WSL 或 `PATH` 上的其他 `bash.exe`。Runner 不依赖第三方 Python 包。
 - 服务端配置统一放在 [winrunner/config.py](<../winrunner/config.py>)，[main.py](<../main.py>) 只负责启动。先把 `TOKEN = "123456"` 改为自己的随机令牌；占位值不能启动。监听地址和端口设为 `0.0.0.0:18080`，不需要设置环境变量。不要提交真实令牌，制作通用镜像前应还原占位值。
 - **启动前在云安全组中只允许调用端的出口 IP 访问 TCP 18080。** 所有 API 均要求 `Authorization: Bearer <token>`。HTTP 不防窃听或篡改；任务以 Runner 账号权限运行，不做沙箱，只接收可信调用方和脚本。
 - 数据目录默认是项目目录下的 `.winrunner-data`；Runner 每次启动会清掉其中的旧项目和缓存。
