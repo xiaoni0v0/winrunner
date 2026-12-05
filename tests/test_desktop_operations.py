@@ -1,5 +1,6 @@
 """Exercise the desktop forms, backend operations, and their shared HTTP state."""
 
+import gc
 import json
 import sys
 import tempfile
@@ -191,7 +192,16 @@ class DesktopAdapterTests(unittest.TestCase):
 
 
 class DesktopTkTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Tk objects in cycles must be collected on the test (Tk) thread.
+        if gc.isenabled():
+            gc.disable()
+            cls.addClassCleanup(gc.enable)
+        cls.addClassCleanup(gc.collect)
+
     def setUp(self):
+        gc.collect()
         try:
             self.root = gui.tk.Tk()
         except gui.tk.TclError as exc:

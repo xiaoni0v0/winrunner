@@ -1,5 +1,6 @@
 """Focused file-browser behavior tests with a display, not a live backend."""
 
+import gc
 import threading
 import time
 import tkinter as tk
@@ -30,7 +31,16 @@ def set_entry(entry: tk.Entry, value: str) -> None:
 
 
 class FileBrowserTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        # Tk objects in cycles must be collected on the test (Tk) thread.
+        if gc.isenabled():
+            gc.disable()
+            cls.addClassCleanup(gc.enable)
+        cls.addClassCleanup(gc.collect)
+
     def setUp(self) -> None:
+        gc.collect()
         try:
             self.root = tk.Tk()
         except tk.TclError as exc:

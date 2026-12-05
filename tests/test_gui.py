@@ -1,6 +1,7 @@
 """Exercise dashboard behavior and check layout when a Tk display is available."""
 
 import base64
+import gc
 import signal
 import threading
 import unittest
@@ -255,6 +256,17 @@ class IntegratedTests(unittest.TestCase):
 
 
 class TkLayoutTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        # Tk objects in cycles must be collected on the test (Tk) thread.
+        if gc.isenabled():
+            gc.disable()
+            cls.addClassCleanup(gc.enable)
+        cls.addClassCleanup(gc.collect)
+
+    def setUp(self) -> None:
+        gc.collect()
+
     def test_bash_submission_is_available_in_both_command_scopes_only(self) -> None:
         try:
             root = gui.tk.Tk()
