@@ -9,6 +9,7 @@ from datetime import datetime
 from queue import SimpleQueue
 from unittest.mock import MagicMock, call, patch
 
+from winrunner import __version__
 from winrunner import winrunner_gui as gui
 
 
@@ -277,6 +278,7 @@ class TkLayoutTests(unittest.TestCase):
             root, snapshot=MagicMock(), is_running=lambda: True, desktop=desktop
         )
         self.addCleanup(dashboard.close)
+        self.assertEqual(root.title(), f"WinRunner {__version__} · 控制台")
         if dashboard._after_id is not None:
             root.after_cancel(dashboard._after_id)
             dashboard._after_id = None

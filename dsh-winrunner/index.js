@@ -482,7 +482,10 @@ function definition(group, { description, ops, params }) {
         type: 'object', additionalProperties: true, required: ['outcome'],
         properties: {
           outcome: choice('操作或任务结果；HTTP 状态只用于诊断。', ['succeeded', 'failed', 'cancelled', 'pending', 'request_error', 'unknown']),
-          ...(group === 'project' ? { cpu: cpuOutput } : {
+          ...(group === 'project' ? {
+             cpu: cpuOutput,
+             version: { type: 'string', description: '健康检查返回的 WinRunner 服务端版本。' },
+           } : {
             started_at: { type: 'integer', description: '任务记录创建时的 Unix 毫秒时间戳。' },
             finished_at: { oneOf: [{ type: 'integer' }, { type: 'null' }], description: '任务结束时的 Unix 毫秒时间戳；未结束为 null。' },
           }),

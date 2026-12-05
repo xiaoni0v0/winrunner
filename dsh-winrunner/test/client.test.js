@@ -89,8 +89,10 @@ test('only a post-dispatch cancellation of a write adds the reconciliation warni
 test('health preserves all CPU windows, including zero and missing samples', async t => {
   const client = await fixture(t)
   const cpu = { logical_cores: 128, usage_percent: 0.57, usage_5s_percent: 0, usage_60s_percent: null }
-  await client.configure(await server(t, (_req, res) => json(res, { cpu })))
-  assert.deepEqual((await client.run('project', { op: 'health', params_json: '{}' })).cpu, cpu)
+  await client.configure(await server(t, (_req, res) => json(res, { cpu, version: '2.0.0' })))
+  const health = await client.run('project', { op: 'health', params_json: '{}' })
+  assert.deepEqual(health.cpu, cpu)
+  assert.equal(health.version, '2.0.0')
   const schema = client.tools.get('winrunner_project').output.schema.properties.cpu.properties
   for (const key of ['usage_percent', 'usage_5s_percent', 'usage_60s_percent']) {
     assert.match(schema[key].description, /百分比，或 null/)

@@ -27,7 +27,7 @@ from threading import BoundedSemaphore, Lock
 from typing import Any, cast
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-from . import config
+from . import __version__, config
 from .runner import (
     ACTIVE_TASK_STATUSES,
     PROJECT_NAME,
@@ -47,6 +47,7 @@ def health_snapshot(runner: Runner, sampler: CpuSampler) -> dict:
     return {
         **health(runner.base, time.monotonic() - runner.started_at, sampler),
         "run_id": runner.run_id,
+        "version": __version__,
     }
 
 
@@ -376,7 +377,7 @@ class HTTPServer(ThreadingHTTPServer):
 
 class HTTPHandler(BaseHTTPRequestHandler):
     server: HTTPServer
-    server_version = "WinRunner/1.0"
+    server_version = f"WinRunner/{__version__}"
     sys_version = ""
 
     def setup(self):
@@ -960,7 +961,7 @@ def serve(token: str, *, nogui: bool) -> None:
         host, port = cast(tuple[str, int], server.server_address)  # IPv4 listener
         try:
             server.cpu_sampler.start()
-            LOG.info("WinRunner listening on http://%s:%s", host, port)
+            LOG.info("WinRunner %s listening on http://%s:%s", __version__, host, port)
             if nogui:
                 server.serve_forever()
             else:

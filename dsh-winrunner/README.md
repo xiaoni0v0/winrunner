@@ -19,7 +19,7 @@ WinRunner 的 Host-only 客户端，不需要额外安装 Node 依赖。WinRunne
 
 工具只暴露 `op` 和 `params_json`。后者是该操作的 JSON 对象字符串，只写需要的字段；`health`、项目列表和全局命令列表填 `""` 或 `"{}"`。
 
-`health` 的 `cpu` 中，`usage_percent` 是瞬时值（最近约 1 秒），`usage_5s_percent` 和 `usage_60s_percent` 分别是过去 5 秒和 60 秒的时间加权平均。均为整机百分比（0 至 100），不是 0 至 1 的比例；启动初期按已有样本计算，无有效样本时为 `null`，不代表 0%。
+`health` 的 `version` 是 WinRunner 服务端版本。在 `cpu` 中，`usage_percent` 是瞬时值（最近约 1 秒），`usage_5s_percent` 和 `usage_60s_percent` 分别是过去 5 秒和 60 秒的时间加权平均。均为整机百分比（0 至 100），不是 0 至 1 的比例；启动初期按已有样本计算，无有效样本时为 `null`，不代表 0%。
 
 | 工具 | `op` | 常用调用 |
 |---|---|---|

@@ -16,7 +16,7 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from winrunner import config
+from winrunner import __version__, config
 from winrunner.runner import ShutdownIncomplete
 from winrunner.server import (
     HTTPHandler,
@@ -30,6 +30,15 @@ from winrunner.server import (
 )
 
 TOKEN = "test-bearer-token"
+
+
+class ReleaseVersionTests(unittest.TestCase):
+    def test_plugin_bundle_and_http_header_use_runner_version(self):
+        manifest = Path(__file__).resolve().parents[1] / "package.json"
+        self.assertEqual(
+            json.loads(manifest.read_text(encoding="utf-8"))["version"], __version__
+        )
+        self.assertEqual(HTTPHandler.server_version, f"WinRunner/{__version__}")
 
 
 class StartupDependencyTests(unittest.TestCase):

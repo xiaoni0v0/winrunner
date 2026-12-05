@@ -130,6 +130,7 @@ GET 和 DELETE 在没有 Action 时返回 `404`，项目正在删除或删除未
 | `cpu` | `logical_cores` 为逻辑核数。`usage_percent` 为最近约 1 秒的使用率，`usage_5s_percent`、`usage_60s_percent` 为相应窗口的时间加权平均。后台采样不受查询频率影响；启动初期按已有样本计算，没有有效样本时为 `null`。 |
 | `memory` / `disk` | `{"total_bytes":…, "available_bytes":…}`，分别是物理内存和项目数据目录所在卷的容量。 |
 | `uptime_seconds` | Runner 进程已运行的秒数。 |
+| `version` | WinRunner 的发布版本，例如 `2.0.0`。 |
 | `run_id` | 本轮 Runner 的 32 位小写十六进制随机指纹。每次重启重新生成，不是机器标识或令牌。跨轮核对命令 ID 或重试提交前先检查它。 |
 
 ## 任务响应与日志

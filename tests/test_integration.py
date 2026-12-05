@@ -28,6 +28,8 @@ import unittest
 from typing import ClassVar
 from urllib.parse import quote, urlencode
 
+from winrunner import __version__
+
 ROOT = Path(__file__).resolve().parents[1]
 TERMINAL = {"succeeded", "failed", "cancelled"}
 ACTIVE = {"preparing", "running", "cancelling"}
@@ -68,6 +70,27 @@ def free_port():
         return sock.getsockname()[1]
 
 
+def cleanup_installation(temp: tempfile.TemporaryDirectory) -> None:
+    try:
+        temp.cleanup()
+    except OSError as exc:
+        # The Windows log file can remain briefly locked after wait() returns.
+        if getattr(exc, "winerror", None) not in (32, 267) or not str(
+            exc.filename
+        ).endswith("winrunner.log"):
+            raise
+        deadline = time.monotonic() + 2
+        while Path(temp.name).exists():
+            try:
+                shutil.rmtree(temp.name)
+            except OSError as retry:
+                if time.monotonic() >= deadline or getattr(
+                    retry, "winerror", None
+                ) not in (32, 267):
+                    raise
+                time.sleep(0.05)
+
+
 class RunnerCase(unittest.TestCase):
     def assert_task_times(self, task, *, finished=True):
         started_at = task["started_at"]
@@ -82,7 +105,7 @@ class RunnerCase(unittest.TestCase):
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="winrunner-integration-")
-        self.addCleanup(temp.cleanup)
+        self.addCleanup(cleanup_installation, temp)
         self.scratch = Path(temp.name)
         self.data = self.scratch / "runner-data"
         self.work = self.scratch / "test files"
@@ -293,6 +316,7 @@ class CommandIntegrationTests(RunnerCase):
 
     def test_health_and_authentication_precede_request_processing(self):
         health = self.call(200, "GET", "/health")
+        self.assertEqual(health["version"], __version__)
         self.assertGreater(health["cpu"]["logical_cores"], 0)
         cpu = health["cpu"]["usage_percent"]
         if cpu is not None:

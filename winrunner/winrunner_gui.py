@@ -21,6 +21,7 @@ from queue import Empty, SimpleQueue
 from tkinter import filedialog, font as tkfont, messagebox, ttk
 from typing import TYPE_CHECKING, Literal
 
+from . import __version__
 from .runner import APIError
 from .winrunner_desktop import DesktopRunner, ProjectSelection, Submission
 
@@ -1123,7 +1124,7 @@ class Dashboard:
 
         self._poll = poll
 
-        root.title("WinRunner · 控制台")
+        root.title(f"WinRunner {__version__} · 控制台")
         # Heights set in pixels need extra room when Tk renders larger fonts.
         scale = float(root.tk.call("tk", "scaling"))
         available_width = max(1, root.winfo_screenwidth() - 24)
