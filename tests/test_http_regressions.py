@@ -619,16 +619,20 @@ class HTTPRegressionTests(unittest.TestCase):
         self.start_server(limit=1)
         with socket.create_connection(("127.0.0.1", self.port), timeout=3):
             self.assertTrue(self.server.worker_started.wait(3))
-            status, body, headers = self.request("GET", "/projects")
-            self.assertEqual(status, 503)
-            # GET may arrive after the bounded overload read on Windows.
-            if body:
-                self.assertEqual(body["error"]["code"], "server_busy")
-                self.assertEqual(headers.get_content_type(), "application/json")
+            try:
+                status, body, headers = self.request("GET", "/projects")
+            except (ConnectionAbortedError, ConnectionResetError):
+                # A bounded overload rejection can close before Windows delivers it.
+                pass
             else:
-                self.assertEqual(headers["Content-Length"], "0")
-            self.assertEqual(headers["Retry-After"], "1")
-            self.assertEqual(headers["Connection"], "close")
+                self.assertEqual(status, 503)
+                if body:
+                    self.assertEqual(body["error"]["code"], "server_busy")
+                    self.assertEqual(headers.get_content_type(), "application/json")
+                else:
+                    self.assertEqual(headers["Content-Length"], "0")
+                self.assertEqual(headers["Retry-After"], "1")
+                self.assertEqual(headers["Connection"], "close")
             with socket.create_connection(
                 ("127.0.0.1", self.port), timeout=3
             ) as waiting:
@@ -640,10 +644,15 @@ class HTTPRegressionTests(unittest.TestCase):
                     self.assertEqual(response.read(), b"")
             with socket.create_connection(("127.0.0.1", self.port), timeout=3) as head:
                 head.sendall(b"HEAD /projects HTTP/1.1\r\nHost: local\r\n\r\n")
-                with head.makefile("rb") as response:
-                    headers, body = response.read().split(b"\r\n\r\n", 1)
-                self.assertIn(b"503 Service Unavailable", headers)
-                self.assertEqual(body, b"")
+                try:
+                    with head.makefile("rb") as response:
+                        wire = response.read()
+                except (ConnectionAbortedError, ConnectionResetError):
+                    pass
+                else:
+                    headers, body = wire.split(b"\r\n\r\n", 1)
+                    self.assertIn(b"503 Service Unavailable", headers)
+                    self.assertEqual(body, b"")
             self.assertEqual(self.server.worker_count, 1)
             self.assertEqual(self.runner.mock_calls, [])
         self.assertTrue(self.server.worker_done.wait(3))
