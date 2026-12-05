@@ -5,7 +5,7 @@ WinRunner 的 Host-only 客户端，不需要额外安装 Node 依赖。WinRunne
 ## 配置和安装
 
 1. 在**运行 DSH Host 的账号**下新建 `~/.winrunner/client.json`（Windows 为 `%USERPROFILE%\.winrunner\client.json`）。可参考 [`dsh-winrunner/client.example.json`](<client.example.json>)，填入 `baseUrl`（例如 `http://192.0.2.10`，不要加路径）、`port`（例如 `8080`）和 `token`。也可写成 `"baseUrl": "http://192.0.2.10:8080"`，此时将 `port` 设为 `null` 或省略；两处都填时必须一致。实际凭据文件应放在仓库之外，不要上传或粘贴到对话。
-2. 若必须使用非回环明文 HTTP，在配置中显式设置 `"allowInsecureHttp": true`。HTTP 不加密令牌或请求内容；优先用 HTTPS，明文时应依赖受控的专用网络。插件不跟随重定向，不自动重试写操作。
+2. 明文 HTTP 仅对 `127.0.0.1` 和 `[::1]` 免配置。本机部署可直接填 `127.0.0.1`；若使用 `localhost` 或其他地址，需显式设置 `"allowInsecureHttp": true`。HTTP 不加密令牌或请求内容；优先用 HTTPS，明文时应依赖受控的专用网络。插件不跟随重定向，不自动重试写操作。
 3. 在 DSH 的**插件**页点击**添加插件**（或从旁边的下拉菜单选择**安装第三方插件**），将 `github:xiaoni0v0/winrunner` 填入**包名或地址**，点击**安装**并确认。已克隆仓库时也可以填入**仓库根目录的绝对路径**（含 [`package.json`](<../package.json>)），不要选择 `dsh-winrunner/` 子目录。不需要执行 `npm install` 或单独部署客户端。
 4. 打开新会话，确认 `winrunner_project`、`winrunner_action`、`winrunner_command` 可用。如果 DSH 提示需要重启，先重启再验证。插件会影响当前 profile；只在可信的 profile 启用。命令工具以远端 Runner 账号运行命令，提交 Action 会替换上一轮结果。
 

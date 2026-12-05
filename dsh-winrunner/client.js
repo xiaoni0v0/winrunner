@@ -75,7 +75,7 @@ async function loadConfig() {
   }
   const loopback = ['127.0.0.1', '[::1]'].includes(origin.hostname)
   if (origin.protocol === 'http:' && !loopback && !allowInsecureHttp) {
-    throw new ClientError('insecure_http', '非回环明文 HTTP 需要你在本机配置显式设置 allowInsecureHttp: true；优先使用 HTTPS。')
+    throw new ClientError('insecure_http', '明文 HTTP 仅对 127.0.0.1 和 [::1] 免配置；localhost 或其他地址需要显式设置 allowInsecureHttp: true。优先使用 HTTPS。')
   }
   return { origin, token }
 }
